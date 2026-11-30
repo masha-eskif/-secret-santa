@@ -108,11 +108,18 @@ function unseal(s){
 
 /* Жеребьёвка: случайный круг (каждый дарит следующему) —
    никто не дарит себе, нет пар «друг другу», учитываются группы-исключения. */
-function draw(people){
+function draw(people,fixed=[]){
   const n=people.length;
+  // закреплённые пары склеиваем в цепочки (a→b→c) и перемешиваем цепочки целиком
+  const next={},hasPrev=new Set();
+  for(const [a,b] of fixed){next[a]=b;hasPrev.add(b)}
+  const units=[];
+  for(let i=0;i<n;i++){if(hasPrev.has(i))continue;const ch=[i];let c=i;while(next[c]!==undefined){c=next[c];ch.push(c)}units.push(ch)}
+  if(units.flat().length!==n) return null; // закреплённые пары замкнулись в круг
   for(let attempt=0;attempt<20000;attempt++){
-    const idx=[...Array(n).keys()];
-    for(let i=n-1;i>0;i--){const r=crypto.getRandomValues(new Uint32Array(1))[0]%(i+1);[idx[i],idx[r]]=[idx[r],idx[i]]}
+    const u=units.slice();
+    for(let i=u.length-1;i>0;i--){const r=crypto.getRandomValues(new Uint32Array(1))[0]%(i+1);[u[i],u[r]]=[u[r],u[i]]}
+    const idx=u.flat();
     let ok=true;
     for(let i=0;i<n;i++){
       const a=people[idx[i]],b=people[idx[(i+1)%n]];
@@ -154,6 +161,7 @@ function renderReveal(p){
 
 /* ---------- страница организатора ---------- */
 let S = store.get('santa', {event:'Тайный Санта',budget:'',date:'',note:'',people:[{name:'',wish:'',group:''},{name:'',wish:'',group:''},{name:'',wish:'',group:''}],links:null});
+S.fixed=S.fixed||[];
 const save=()=>store.set('santa',S);
 
 function renderAdmin(){
@@ -183,6 +191,14 @@ function renderAdmin(){
   </div>
 
   <div class="card">
+    <h2>📌 Закреплённые пары</h2>
+    <div id="fixed"></div>
+    <datalist id="names"></datalist>
+    <div class="row" style="margin-top:10px"><button class="ghost" id="addfix">+ пара</button></div>
+    <p class="hint">Остальные пары выпадут случайно. Участники не узнают, что пара была закреплена.</p>
+  </div>
+
+  <div class="card">
     <h2>🎁 Жеребьёвка</h2>
     <div class="row"><button class="gold" id="go">${S.links?'Провести заново':'Провести жеребьёвку'}</button></div>
     <div id="err"></div>
@@ -191,7 +207,8 @@ function renderAdmin(){
 
   const bind=(id,k)=>$('#'+id).oninput=e=>{S[k]=e.target.value;save();staleWarn()};
   bind('ev','event');bind('bu','budget');bind('da','date');bind('no','note');
-  drawRows();drawLinks();
+  drawRows();drawFixed();drawLinks();
+  $('#addfix').onclick=()=>{S.fixed.push({from:'',to:''});save();drawFixed()};
   $('#add').onclick=()=>{S.people.push({name:'',wish:'',group:''});save();drawRows();const ins=document.querySelectorAll('#rows input[data-k=name]');ins[ins.length-1].focus()};
   $('#paste').onclick=()=>{
     const t=prompt('Вставь имена — по одному на строку:');if(!t)return;
@@ -212,7 +229,19 @@ function drawRows(){
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{S.people.splice(+b.dataset.del,1);save();drawRows();staleWarn()});
   count();
 }
-function count(){$('#cnt').textContent='— '+S.people.filter(p=>p.name.trim()).length+' чел.'}
+function drawFixed(){
+  S.fixed=S.fixed||[];
+  $('#fixed').innerHTML=S.fixed.length?S.fixed.map((f,i)=>`<div class="row" style="margin:6px 0;flex-wrap:nowrap">
+    <input list="names" data-f="${i}" data-k="from" value="${esc(f.from)}" placeholder="Кто дарит">
+    <span>→</span>
+    <input list="names" data-f="${i}" data-k="to" value="${esc(f.to)}" placeholder="Кому">
+    <button class="del" data-fdel="${i}" title="Удалить">✕</button></div>`).join(''):'<p class="hint" style="margin:0">Нет — все пары случайные.</p>';
+  document.querySelectorAll('[data-f]').forEach(el=>el.oninput=()=>{S.fixed[el.dataset.f][el.dataset.k]=el.value;save();staleWarn()});
+  document.querySelectorAll('[data-fdel]').forEach(b=>b.onclick=()=>{S.fixed.splice(+b.dataset.fdel,1);save();drawFixed();staleWarn()});
+  names();
+}
+function names(){const d=$('#names');if(d)d.innerHTML=S.people.filter(p=>p.name.trim()).map(p=>`<option value="${esc(p.name.trim())}">`).join('')}
+function count(){names();$('#cnt').textContent='— '+S.people.filter(p=>p.name.trim()).length+' чел.'}
 function staleWarn(){if(S.links&&!S.stale){S.stale=true;save();drawLinks()}}
 
 function doDraw(){
@@ -223,8 +252,20 @@ function doDraw(){
   const dup=lower.find((n,i)=>lower.indexOf(n)!==i);
   if(dup){$('#err').innerHTML=`<p class="err">Имя «${esc(dup)}» встречается дважды — добавь фамилию или букву.</p>`;return}
   if(S.links&&!confirm('Жеребьёвка уже была. Если провести заново, старые ссылки покажут старый результат — придётся разослать новые. Продолжить?'))return;
-  const pairs=draw(people);
-  if(!pairs){$('#err').innerHTML='<p class="err">Не получается разложить с такими группами — слишком много людей в одной группе. Ослабь ограничения.</p>';return}
+  const fx=[],usedF=new Set(),usedT=new Set();
+  for(const f of (S.fixed||[])){
+    if(!f.from.trim()&&!f.to.trim())continue;
+    const a=lower.indexOf(f.from.trim().toLowerCase()),b=lower.indexOf(f.to.trim().toLowerCase());
+    const bad=m=>{$('#err').innerHTML=`<p class="err">Закреплённая пара «${esc(f.from)} → ${esc(f.to)}»: ${m}</p>`};
+    if(a<0)return bad(`нет участника «${esc(f.from)}».`);
+    if(b<0)return bad(`нет участника «${esc(f.to)}».`);
+    if(a===b)return bad('нельзя дарить самому себе.');
+    if(usedF.has(a))return bad(`${esc(people[a].name)} уже кому-то дарит в другой паре.`);
+    if(usedT.has(b))return bad(`${esc(people[b].name)} уже получает подарок в другой паре.`);
+    usedF.add(a);usedT.add(b);fx.push([a,b]);
+  }
+  const pairs=draw(people,fx);
+  if(!pairs){$('#err').innerHTML='<p class="err">Не получается разложить: мешают группы или закреплённые пары (например, двое закреплены друг на друга). Ослабь ограничения.</p>';return}
   const base=location.href.split('#')[0];
   S.links=pairs.map(([g,r])=>({name:people[g].name,url:base+'#s='+seal({n:people[g].name,t:people[r].name,w:people[r].wish||'',b:S.budget,d:S.date,e:S.event,x:S.note})}))
     .sort((a,b)=>a.name.localeCompare(b.name,'ru'));
