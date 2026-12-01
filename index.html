@@ -269,20 +269,69 @@ function doDraw(){
   const base=location.href.split('#')[0];
   S.links=pairs.map(([g,r])=>({name:people[g].name,url:base+'#s='+seal({n:people[g].name,t:people[r].name,w:people[r].wish||'',b:S.budget,d:S.date,e:S.event,x:S.note})}))
     .sort((a,b)=>a.name.localeCompare(b.name,'ru'));
-  S.stale=false;save();
+  S.stale=false;S.resend=null;save();
   $('#go').textContent='Провести заново';
   drawLinks();burst();
 }
 
+/* Опоздавшие: встраиваем в готовый круг, не трогая остальных.
+   Случайный X дарил T → теперь X дарит новенькому, а новенький дарит T.
+   Чтобы организатор не вычислил X, новые ссылки получают ещё несколько случайных людей
+   (у них внутри всё то же самое). */
+function lateList(){
+  if(!S.links)return[];
+  const inL=new Set(S.links.map(l=>l.name.toLowerCase()));
+  return S.people.filter(p=>p.name.trim()&&!inL.has(p.name.trim().toLowerCase()));
+}
+function addLate(){
+  const late=lateList();if(!late.length)return;
+  const grp=n=>((S.people.find(p=>p.name.trim().toLowerCase()===n.toLowerCase())||{}).group||'').trim().toLowerCase();
+  const wishOf=n=>(S.people.find(p=>p.name.trim().toLowerCase()===n.toLowerCase())||{}).wish||'';
+  const fixedG=new Set((S.fixed||[]).map(f=>f.from.trim().toLowerCase()));
+  const base=location.href.split('#')[0];
+  const rnd=k=>crypto.getRandomValues(new Uint32Array(1))[0]%k;
+  let E=S.links.map(l=>({name:l.name,p:unseal(l.url.split('#s=')[1])}));
+  const changed=new Set();
+  for(const L of late){
+    const ln=L.name.trim(),lg=grp(ln);
+    const cand=E.filter(e=>!fixedG.has(e.name.toLowerCase())&&!(lg&&(grp(e.name)===lg||grp(e.p.t)===lg)));
+    if(!cand.length){$('#err').innerHTML=`<p class="err">Не нашлось, куда встроить «${esc(ln)}», — мешают группы. Проведи жеребьёвку заново.</p>`;return}
+    const X=cand[rnd(cand.length)],T=X.p.t;
+    E.push({name:ln,p:{...X.p,n:ln,t:T,w:wishOf(T)||X.p.w}});
+    X.p={...X.p,t:ln,w:L.wish||''};
+    changed.add(X.name);changed.add(ln);
+  }
+  // приманки: ещё несколько старых участников с новой ссылкой
+  const lateSet=new Set(late.map(l=>l.name.trim()));
+  const old=E.filter(e=>!lateSet.has(e.name)&&!changed.has(e.name));
+  const want=Math.min(old.length,Math.max(0,4-[...changed].filter(n=>!lateSet.has(n)).length));
+  for(let i=0;i<want;i++){const j=rnd(old.length);changed.add(old.splice(j,1)[0].name)}
+  const prev=Object.fromEntries(S.links.map(l=>[l.name,l.url]));
+  S.links=E.map(e=>({name:e.name,url:changed.has(e.name)||!prev[e.name]?base+'#s='+seal(e.p):prev[e.name]}))
+    .sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+  S.resend=[...changed].sort((a,b)=>a.localeCompare(b,'ru'));
+  S.stale=false;save();drawLinks();burst();
+}
+
 function drawLinks(){
   const out=$('#out');if(!S.links){out.innerHTML='<p class="hint">Жеребьёвка случайная: никто не попадёт сам на себя, и двое не будут дарить друг другу. Кто кому дарит — не увидит даже организатор.</p>';return}
+  const late=lateList(),rs=new Set(S.resend||[]);
   out.innerHTML=`
-    ${S.stale?'<p class="err">Ты что-то поменяла после жеребьёвки. В старых ссылках этих изменений нет — проведи жеребьёвку заново и разошли новые ссылки.</p>':''}
-    <p class="hint" style="margin-bottom:10px">Готово! Разошли каждому его ссылку. Открывай только свою, тогда для тебя это тоже будет сюрприз 😉</p>
+    ${late.length?`<div class="wish" style="border-color:var(--red);margin-bottom:12px"><b>Новые участники: ${late.map(p=>esc(p.name.trim())).join(', ')}.</b>
+Можно добавить их без перерозыгрыша: почти у всех ссылки останутся прежними.
+<div class="row" style="margin-top:8px"><button class="small" id="late">Добавить, не трогая остальных</button></div></div>`
+      :S.stale?'<p class="err">Ты что-то поменяла после жеребьёвки. В старых ссылках этих изменений нет — проведи жеребьёвку заново и разошли новые ссылки.</p>':''}
+    ${rs.size?`<div class="wish" style="margin-bottom:12px"><b>Отправь новые ссылки этим людям (отмечены ★):</b> ${[...rs].map(esc).join(', ')}.
+Скажи им, что старая ссылка больше не действует. Остальным ничего пересылать не нужно.
+<div class="row" style="margin-top:8px"><button class="ghost small" id="rsall">Копировать только новые</button><button class="ghost small" id="rsok">Всё отправила</button></div></div>`:''}
+    <p class="hint" style="margin-bottom:10px">Разошли каждому его ссылку. Открывай только свою, тогда для тебя это тоже будет сюрприз 😉</p>
     <div class="row" style="margin-bottom:8px"><button class="ghost small" id="all">Копировать всё списком</button></div>
-    <div class="links"><ol>${S.links.map((l,i)=>`<li><span>${esc(l.name)}</span><button class="small" data-c="${i}">Копировать ссылку</button></li>`).join('')}</ol></div>`;
+    <div class="links"><ol>${S.links.map((l,i)=>`<li><span>${rs.has(l.name)?'★ ':''}${esc(l.name)}</span><button class="small" data-c="${i}">Копировать ссылку</button></li>`).join('')}</ol></div>`;
   document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>copy(S.links[b.dataset.c].url));
   $('#all').onclick=()=>copy(S.links.map(l=>l.name+' — '+l.url).join('\n'));
+  if($('#late'))$('#late').onclick=addLate;
+  if($('#rsall'))$('#rsall').onclick=()=>copy(S.links.filter(l=>rs.has(l.name)).map(l=>l.name+' — '+l.url).join('\n'));
+  if($('#rsok'))$('#rsok').onclick=()=>{S.resend=null;save();drawLinks()};
 }
 
 /* ---------- снег и конфетти ---------- */
