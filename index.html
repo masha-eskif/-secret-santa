@@ -242,7 +242,7 @@ function drawFixed(){
 }
 function names(){const d=$('#names');if(d)d.innerHTML=S.people.filter(p=>p.name.trim()).map(p=>`<option value="${esc(p.name.trim())}">`).join('')}
 function count(){names();$('#cnt').textContent='— '+S.people.filter(p=>p.name.trim()).length+' чел.'}
-function staleWarn(){if(S.links&&!S.stale){S.stale=true;save();drawLinks()}}
+function staleWarn(){if(S.links){S.stale=true;save();drawLinks()}}
 
 function doDraw(){
   $('#err').innerHTML='';
