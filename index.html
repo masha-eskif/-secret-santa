@@ -304,7 +304,7 @@ function addLate(){
   // приманки: ещё несколько старых участников с новой ссылкой
   const lateSet=new Set(late.map(l=>l.name.trim()));
   const old=E.filter(e=>!lateSet.has(e.name)&&!changed.has(e.name));
-  const want=Math.min(old.length,Math.max(0,4-[...changed].filter(n=>!lateSet.has(n)).length));
+  const want=0; // без приманок: организатор пересылает только тем, у кого правда поменялось
   for(let i=0;i<want;i++){const j=rnd(old.length);changed.add(old.splice(j,1)[0].name)}
   const prev=Object.fromEntries(S.links.map(l=>[l.name,l.url]));
   S.links=E.map(e=>({name:e.name,url:changed.has(e.name)||!prev[e.name]?base+'#s='+seal(e.p):prev[e.name]}))
@@ -322,7 +322,7 @@ function drawLinks(){
 <div class="row" style="margin-top:8px"><button class="small" id="late">Добавить, не трогая остальных</button></div></div>`
       :S.stale?'<p class="err">Ты что-то поменяла после жеребьёвки. В старых ссылках этих изменений нет — проведи жеребьёвку заново и разошли новые ссылки.</p>':''}
     ${rs.size?`<div class="wish" style="margin-bottom:12px"><b>Отправь новые ссылки этим людям (отмечены ★):</b> ${[...rs].map(esc).join(', ')}.
-Скажи им, что старая ссылка больше не действует. Остальным ничего пересылать не нужно.
+Тому, кто не Юля, скажи, что старая ссылка больше не действует. Остальным ничего пересылать не нужно.
 <div class="row" style="margin-top:8px"><button class="ghost small" id="rsall">Копировать только новые</button><button class="ghost small" id="rsok">Всё отправила</button></div></div>`:''}
     <p class="hint" style="margin-bottom:10px">Разошли каждому его ссылку. Открывай только свою, тогда для тебя это тоже будет сюрприз 😉</p>
     <div class="row" style="margin-bottom:8px"><button class="ghost small" id="all">Копировать всё списком</button></div>
